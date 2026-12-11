@@ -1,6 +1,8 @@
 import { compareToObservation, configurationPreview, parseObservations, runCollision, runMaterials } from "./engine.ts";
 import { runSynthesisProtocol } from "./protocol.ts";
 import { monteCarloComparison } from "./monte-carlo.ts";
+import { integrationStudy } from "./study.ts";
+import { sobolPoint } from "./sobol.ts";
 
 const preview = configurationPreview("COLLISION", 1000, 10, 7);
 if (preview.status !== "NOT_EXECUTED" || preview.adaptersInstalled !== false) {
@@ -74,7 +76,21 @@ if (!(quadrature.analytic > 0.24 && quadrature.analytic < 0.26)) throw new Error
 if (quadrature.estimates.some((item) => !Number.isFinite(item.estimate) || item.error > 0.05)) {
   throw new Error(quadrature.estimates.map((item) => `${item.method}:${item.error}`).join(","));
 }
-if (!quadrature.notInstalled.includes("VEGAS")) throw new Error("vegas");
+if (!quadrature.notInstalled.includes("VEGAS") || quadrature.notInstalled.includes("Sobol")) throw new Error("vegas");
+const study = integrationStudy(11);
+if (!study.audit.crudeMatchesIndependentMean || !study.audit.antitheticMatchesPairAverage || !study.audit.stratifiedMatchesStratumMeans) {
+  throw new Error("weights");
+}
+if (Math.abs(study.audit.betaDensityIntegral - 1) > 1e-12 || Math.abs(study.audit.simpsonDensityIntegral - 1) > 1e-4) throw new Error("beta");
+if (!study.audit.importanceWeightIsFOverG || study.audit.vanDerCorputErrorBar !== null) throw new Error("qmc-bar");
+if (study.dimensions.some((item) => item.sobolStandardError !== null)) throw new Error("sobol-bar");
+if (study.physicalCrossSection.status !== "BLOCKED" || study.mcmc.integral !== null || study.mcmc.eventRecord !== null) throw new Error("boundary");
+if (study.pathway === "MONTE_CARLO_INTEGRATION" && study.mcmc.pathway !== "DISTRIBUTION_SAMPLING") throw new Error("pathways");
+if (Math.abs(sobolPoint(1, 1)[0] - 0.5) > 1e-12 || Math.abs(sobolPoint(2, 1)[0] - 0.25) > 1e-12 || Math.abs(sobolPoint(3, 1)[0] - 0.75) > 1e-12) {
+  throw new Error("sobol-dim1");
+}
+if (Math.abs(sobolPoint(2, 2)[1] - 0.75) > 1e-12) throw new Error("sobol-dim2");
+if (!(study.discrepancy.vanDerCorput < study.discrepancy.uniform)) throw new Error("discrepancy");
 
 console.log(
   JSON.stringify({

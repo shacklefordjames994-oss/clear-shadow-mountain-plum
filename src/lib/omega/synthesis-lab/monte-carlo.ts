@@ -28,7 +28,7 @@ export function monteCarloComparison(seed: number, samples: number): {
       importance(rand, count),
       vanDerCorput(count),
     ],
-    notInstalled: ["VEGAS", "VEGAS+", "MISER", "Sobol", "multi-channel", "cuVegas"],
+    notInstalled: ["VEGAS", "VEGAS+", "MISER", "multi-channel", "cuVegas"],
   };
 }
 
@@ -107,8 +107,73 @@ function finish(method: IntegralEstimate["method"], values: number[], samples: n
   return { method, estimate, error: Math.abs(estimate - analyticValue()), standardError, samples, note };
 }
 
+export function gaussianBumpIntegral(peak: number) {
+  return Math.sqrt(Math.PI / peak) * erf(Math.sqrt(peak) / 2);
+}
+
+export function estimatorAudit(seed: number, count: number) {
+  const published = monteCarloComparison(seed, count);
+  const crude = published.estimates.find((item) => item.method === "CRUDE");
+  const quasi = published.estimates.find((item) => item.method === "VAN_DER_CORPUT");
+  const independentDraws = Array.from({ length: count }, mulberry32(seed));
+  const independentCrude = independentDraws.reduce((sum, draw) => sum + integrand(draw), 0) / count;
+  const antitheticRand = mulberry32(seed);
+  for (let index = 0; index < count; index += 1) antitheticRand();
+  const pairs = Math.floor(count / 2);
+  let antitheticSum = 0;
+  for (let index = 0; index < pairs; index += 1) {
+    const draw = antitheticRand();
+    antitheticSum += (integrand(draw) + integrand(1 - draw)) / 2;
+  }
+  const antithetic = published.estimates.find((item) => item.method === "ANTITHETIC");
+  const stratifiedRand = mulberry32(seed);
+  for (let index = 0; index < count + pairs; index += 1) stratifiedRand();
+  const bins = 8;
+  const perBin = Math.floor(count / bins);
+  let stratifiedSum = 0;
+  for (let bin = 0; bin < bins; bin += 1) {
+    let local = 0;
+    for (let index = 0; index < perBin; index += 1) local += integrand((bin + stratifiedRand()) / bins);
+    stratifiedSum += local / perBin / bins;
+  }
+  const stratified = published.estimates.find((item) => item.method === "STRATIFIED");
+  let simpson = 0;
+  const steps = 2000;
+  for (let index = 0; index <= steps; index += 1) {
+    const x = index / steps;
+    const density = 6 * x * (1 - x);
+    const coefficient = index === 0 || index === steps ? 1 : index % 2 === 0 ? 2 : 4;
+    simpson += coefficient * density;
+  }
+  simpson *= 1 / steps / 3;
+  const importance = mulberry32(seed + 29);
+  const weights: number[] = [];
+  const points: number[] = [];
+  let tries = 0;
+  while (weights.length < 32 && tries < 400) {
+    tries += 1;
+    const x = importance();
+    if (importance() > 4 * x * (1 - x)) continue;
+    const density = 6 * x * (1 - x);
+    points.push(x);
+    weights.push(integrand(x) / density);
+  }
+  const weightIdentity = weights.every((weight, index) => Math.abs(weight - integrand(points[index]) / (6 * points[index] * (1 - points[index]))) < 1e-12);
+  return {
+    crudeMatchesIndependentMean: crude !== undefined && Math.abs(crude.estimate - independentCrude) < 1e-12,
+    volumeFactor: 1,
+    antitheticMatchesPairAverage: antithetic !== undefined && Math.abs(antithetic.estimate - antitheticSum / pairs) < 1e-12,
+    stratifiedMatchesStratumMeans: stratified !== undefined && Math.abs(stratified.estimate - stratifiedSum) < 1e-12,
+    stratumWidthsSumToOne: Math.abs(bins * (1 / bins) - 1) < 1e-15,
+    betaDensityIntegral: 6 * (1 / 2 - 1 / 3),
+    simpsonDensityIntegral: simpson,
+    importanceWeightIsFOverG: weightIdentity && weights.length === 32,
+    vanDerCorputErrorBar: quasi ? quasi.standardError : ("missing" as const),
+  };
+}
+
 function analyticValue() {
-  return Math.sqrt(Math.PI / PEAK) * erf(Math.sqrt(PEAK) / 2);
+  return gaussianBumpIntegral(PEAK);
 }
 
 function radicalInverse(index: number, base: number) {

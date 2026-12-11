@@ -15,6 +15,7 @@ import {
   type Observation,
 } from "@/lib/omega/synthesis-lab/engine";
 import { monteCarloComparison } from "@/lib/omega/synthesis-lab/monte-carlo";
+import { integrationStudy } from "@/lib/omega/synthesis-lab/study";
 import { runSynthesisProtocol, type ProtocolManifest } from "@/lib/omega/synthesis-lab/protocol";
 
 export const Route = createFileRoute("/_app/synthesis")({ component: SynthesisPage });
@@ -37,6 +38,7 @@ function SynthesisPage() {
   const [fingerprint, setFingerprint] = useState<string | null>(null);
   const [protocol, setProtocol] = useState<ProtocolManifest | null>(null);
   const comparison = useMemo(() => monteCarloComparison(seed, 480), [seed]);
+  const study = useMemo(() => integrationStudy(seed), [seed]);
 
   const preview = configurationPreview(domain, population, domain === "COLLISION" ? energy : temperature, seed);
   const executed = domain === "COLLISION" ? collision : materials;
@@ -108,7 +110,7 @@ function SynthesisPage() {
       <PageHeader
         kicker="Simulation platform v1"
         title="Particle synthesis"
-        description="Two domain engines. Collision kinematics stay in GeV. Materials growth stays in nm, K, and eV. Neither result is a measurement, and neither touches the Gaussian eigenvalue solver."
+        description="Event generation, Monte Carlo integration, and MCMC sampling are separate pathways. Collision kinematics stay in GeV. Materials growth stays in nm, K, and eV. None of them is a measurement, and none touches the Gaussian eigenvalue solver."
       />
 
       <div className="grid gap-3 sm:grid-cols-3">
@@ -127,6 +129,7 @@ function SynthesisPage() {
         }
       >
         <div className="grid gap-3">
+          <p className="text-sm text-muted-foreground">Pathway: event generation. An event record is not an integral and not a draw from a target density.</p>
           <div className="flex flex-wrap gap-2">
             <Choice active={domain === "COLLISION"} onClick={() => { setDomain("COLLISION"); clearRun(); }}>
               Particle physics
@@ -281,7 +284,7 @@ function SynthesisPage() {
       <Panel title="Monte Carlo integration" meta={<Badge>NUMERICAL</Badge>}>
         <div className="grid gap-3">
           <p className="text-sm text-muted-foreground">
-            The integral is a Gaussian bump on [0, 1]. The closed form is {comparison.analytic.toFixed(6)}. These estimates are quadrature, not collider events and not a measurement. VEGAS, VEGAS+, MISER, Sobol, and multi-channel integration are not installed.
+            The integral is a Gaussian bump on [0, 1]. The closed form is {comparison.analytic.toFixed(6)}. These estimates are quadrature, not collider events and not a measurement. VEGAS, VEGAS+, MISER, multi-channel, and cuVegas are not installed.
           </p>
           <ul className="grid gap-2">
             {comparison.estimates.map((item) => (
@@ -292,6 +295,31 @@ function SynthesisPage() {
               </li>
             ))}
           </ul>
+        </div>
+      </Panel>
+
+      <Panel title="Integration study v1.2" meta={<Badge tone={study.calibration.status === "PASS" ? "ok" : "warn"}>{study.calibration.status}</Badge>}>
+        <div className="grid gap-3">
+          <p className="text-sm text-muted-foreground">
+            Crude weights match an independent mean: {study.audit.crudeMatchesIndependentMean ? "yes" : "no"}. Antithetic pairs and stratum means match too: {study.audit.antitheticMatchesPairAverage && study.audit.stratifiedMatchesStratumMeans ? "yes" : "no"}. Beta(2, 2) integrates to {study.audit.betaDensityIntegral.toFixed(3)}. Van der Corput has {study.audit.vanDerCorputErrorBar === null ? "no IID error bar" : "an error bar it should not have"}.
+          </p>
+          <p className="text-sm text-muted-foreground">
+            Calibration across {study.calibration.seeds} seeds uses a band fixed before the run. Coverage {study.calibration.coverage.toFixed(2)}, RMSE / mean standard error {study.calibration.seRatio.toFixed(2)}. {study.calibration.note}
+          </p>
+          <p className="text-sm text-muted-foreground">
+            Star discrepancy, 128 points: low-discrepancy {study.discrepancy.vanDerCorput.toFixed(4)}, uniform {study.discrepancy.uniform.toFixed(4)}. Deterministic Sobol rows have no error bar. The shifted-Sobol bar is across 8 random shifts.
+          </p>
+          <ul className="grid gap-2">
+            {study.dimensions.map((item) => (
+              <li key={`${item.dimensions}-${item.peak}`} className="min-w-0 text-xs text-muted-foreground">
+                <span className="font-mono text-foreground">d={item.dimensions} peak={item.peak}</span> crude {item.crudeError.toExponential(2)} · Sobol {item.sobolError.toExponential(2)} · shifted {item.shiftedSobolError.toExponential(2)} ± {item.shiftedSobolStandardError.toExponential(2)}
+              </li>
+            ))}
+          </ul>
+          <p className="text-sm text-muted-foreground">
+            MCMC acceptance {study.mcmc.acceptanceRate.toFixed(2)}, lag-1 {study.mcmc.lag1Autocorrelation.toFixed(2)}, effective size {study.mcmc.effectiveSampleSize.toFixed(0)}, mean {study.mcmc.sampleMean.toFixed(3)}. Integral output: {String(study.mcmc.integral)}. {study.mcmc.note}
+          </p>
+          <p className="text-sm text-muted-foreground">{study.physicalCrossSection.status}. {study.physicalCrossSection.reason}</p>
         </div>
       </Panel>
     </div>
